@@ -37,13 +37,21 @@ jobs:
       BUILD_VARIANT: ${{ github.event.inputs.buildVariant || 'NormalOptimized' }}
 
     steps:
-      - name: Check out source and direct submodules
+      - name: Check out source
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          # Do not recursively fetch pspautotests' nested zstd module. It is
-          # unrelated to the app build and currently points to an unavailable ref.
-          submodules: true
+          submodules: false
+
+      - name: Check out direct submodules only
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The APK build needs PPSSPP's direct dependencies, but does not need
+          # pspautotests' nested test-data modules. Recursive checkout currently
+          # fails on an unavailable nested zstd commit in pspautotests.
+          git submodule update --init --depth 1 --jobs 8
+          git submodule status
 
       - name: Fetch upstream version tags
         shell: bash
