@@ -1,0 +1,49 @@
+name: Build test APK (automatic aspect ratio)
+on:
+  push:
+    branches:
+      - test/build-automatic-aspect-apk
+  workflow_dispatch:
+    inputs:
+      buildVariant:
+        description: Android build variant
+        required: true
+        type: choice
+        default: NormalOptimized
+        options:
+          - NormalOptimized
+          - LegacyOptimized
+          - VROptimized
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Fetch upstream tags
+        run: |
+          if [ "$(git tag -l 'v[0-9]*' | wc -l)" -eq 0 ]; then
+            git remote add upstream https://github.com/hrydgard/ppsspp.git
+            git fetch --deepen=15000 --no-recurse-submodules --tags upstream || true
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Verify androidGitVersion
+        run: gradle --quiet androidGitVersion
+      - name: Build APK
+        run: ./gradlew assembleNormalOptimized --stacktrace
+      - name: Package APK
+        run: |
+          mkdir -p output
+          find android/build -type f -name '*.apk' -exec cp {} output/ \;
+          test -n "$(find output -type f -name '*.apk' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PPSSPP-automatic-aspect-ratio-Android-APK
+          path: output/*.apk
+          if-no-files-found: error
