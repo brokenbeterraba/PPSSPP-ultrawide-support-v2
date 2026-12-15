@@ -6,6 +6,7 @@ on:
     - master
     # For testing.
     - actions
+    - test/build-pr-23487
     tags:
       - "v*.*"
     paths-ignore:
