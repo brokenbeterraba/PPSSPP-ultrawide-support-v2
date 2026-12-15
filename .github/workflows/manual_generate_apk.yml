@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --force https://github.com/hrydgard/ppsspp.git '+refs/tags/*:refs/tags/*'
+          git fetch --no-recurse-submodules --force https://github.com/hrydgard/ppsspp.git '+refs/tags/*:refs/tags/*'
           TAG="$(git describe --tags --match 'v*' --abbrev=0)"
           echo "Using upstream PPSSPP version tag: $TAG"
 
