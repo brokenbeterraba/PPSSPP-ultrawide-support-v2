@@ -327,7 +327,17 @@ void BuildGraphicsSettings(SettingsPage *page) {
 
 	page->Header("3D projection hacks");
 	page->Setting(&g_Config.fFieldOfViewPercentage).Hint({I18NCat::GRAPHICS, "FieldOfViewScaleHint", "Widens or narrows the 3D view. Objects near the edges may pop in, since games skip drawing what they think is off screen."});
-	page->Setting(&g_Config.fProjectionAspectRatio);
+	page->Setting(&g_Config.fProjectionAspectRatio).EnabledFunc([] {
+		return !g_Config.bScreenAspectEnabled || g_Config.iScreenAspectMode == 1;
+	});
+	page->Setting(&g_Config.bScreenAspectEnabled).OnChange([](UI::EventParams &) {
+		System_PostUIMessage(UIMessage::GPU_CONFIG_CHANGED);
+		System_PostUIMessage(UIMessage::GPU_RENDER_RESIZED);
+	});
+	page->Setting(&g_Config.iScreenAspectMode).Enabled(&g_Config.bScreenAspectEnabled).OnChange([](UI::EventParams &) {
+		System_PostUIMessage(UIMessage::GPU_CONFIG_CHANGED);
+		System_PostUIMessage(UIMessage::GPU_RENDER_RESIZED);
+	});
 
 	page->Header("Latency");
 
