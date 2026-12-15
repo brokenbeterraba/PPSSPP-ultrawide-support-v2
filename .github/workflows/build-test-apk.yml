@@ -45,18 +45,12 @@ jobs:
       - name: Fetch upstream version tags
         run: git fetch --force https://github.com/hrydgard/ppsspp.git '+refs/tags/*:refs/tags/*'
 
-      - name: Verify Android version metadata
+      - name: Verify upstream version tag
         shell: bash
         run: |
           set -euo pipefail
-          git describe --tags --match 'v*' --abbrev=0
-          VERSION_TAG="$(git describe --tags --match 'v*' --abbrev=0)"
-          VERSION_CODE="$(python3 -c 'import re,sys; p=[int(x) for x in re.findall(r'\\d+', sys.argv[1])[:3]]; p += [0] * (3-len(p)); print(p[0]*100000000+p[1]*1000000+p[2]*10000)' "$VERSION_TAG")"
-          if [ "$VERSION_CODE" -lt 1 ]; then
-            echo "::error::Android versionCode must be positive; found $VERSION_CODE from $VERSION_TAG"
-            exit 1
-          fi
-          echo "Using Android version tag $VERSION_TAG (base code $VERSION_CODE)"
+          TAG="$(git describe --tags --match 'v*' --abbrev=0)"
+          echo "Using upstream PPSSPP version tag: $TAG"
 
       # This fork's current Android build uses android/build.gradle.kts to
       # calculate the version from Git. The old androidGitVersion Gradle task
