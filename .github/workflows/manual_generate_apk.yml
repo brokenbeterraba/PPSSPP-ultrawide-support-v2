@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           mkdir -p output
           find android/build/outputs/apk -type f -name '*.apk' -print
-          find android/build/outputs/apk -type f -name '*.apk' -exec cp {} output/ \\;
+          find android/build/outputs/apk -type f -name '*.apk' -exec cp {} output/ \;
           APK_COUNT="$(find output -maxdepth 1 -type f -name '*.apk' | wc -l)"
           if [ "$APK_COUNT" -lt 1 ]; then
             echo "::error::Gradle completed but no APK was found under android/build/outputs/apk."
