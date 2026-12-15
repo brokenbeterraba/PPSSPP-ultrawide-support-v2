@@ -1,81 +1,134 @@
-name: Manual Generate Android APK
+name: Build Android APK
+
 on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'Common/**'
+      - 'Core/**'
+      - 'GPU/**'
+      - 'UI/Settings/**'
+      - 'android/**'
+      - '.gitmodules'
+      - '.github/workflows/manual_generate_apk.yml'
   workflow_dispatch:
     inputs:
-
       buildVariant:
         type: choice
-        description: 'Build Variant'
+        description: Android build variant
         required: true
-        default: 'NormalOptimized'
-        options: 
-        - NormalOptimized
-        - NormalDebug
-        - VROptimized
-        - VRDebug
-        - LegacyOptimized
+        default: NormalOptimized
+        options:
+          - NormalOptimized
+          - NormalDebug
+          - VROptimized
+          - VRDebug
+          - LegacyOptimized
+
+permissions:
+  contents: read
 
 jobs:
-
   apk:
-    name: Generate ${{ github.event.inputs.buildVariant }} APK
-    runs-on: ubuntu-latest
+    name: Generate Android APK
+    runs-on: ubuntu-24.04
+    env:
+      BUILD_VARIANT: ${{ github.event.inputs.buildVariant || 'NormalOptimized' }}
 
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out source
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: recursive
+          submodules: false
 
-      - name: Check Valid Version Tags
-        id: valid-tags
+      - name: Check out direct submodules only
         shell: bash
         run: |
-          echo "count=$(git tag -l 'v[0-9]*' | wc -l | tr -d ' ')" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          # The APK build needs PPSSPP's direct dependencies, but does not need
+          # pspautotests' nested test-data modules. Recursive checkout currently
+          # fails on an unavailable nested zstd commit in pspautotests.
+          git submodule update --init --depth 1 --jobs 8
+          # These two direct dependencies contain required nested source modules.
+          # Keep pspautotests non-recursive: its nested zstd gitlink is unavailable.
+          git submodule update --init --recursive --depth 1 --jobs 8 -- ext/armips ext/libadrenotools
+          git submodule status
 
-      - name: Fetch upstream tags # required for git describe to return a valid version and to preevnt androidGitVersion from crashing on a new fork
-        if: steps.valid-tags.outputs.count == '0'
+      - name: Fetch upstream version tags
+        shell: bash
         run: |
-          # TODO: should try to fetch tags from whereever this repo was forked from before fetching from official repo
-          git remote add upstream https://github.com/hrydgard/ppsspp.git # fetching from official repo as a fallback
-          git fetch --deepen=15000 --no-recurse-submodules --tags --force upstream || exit 0
-        
-      - name: Setup JDK
+          set -euo pipefail
+          git fetch --no-recurse-submodules --force https://github.com/hrydgard/ppsspp.git '+refs/tags/*:refs/tags/*'
+          TAG="$(git describe --tags --match 'v*' --abbrev=0)"
+          echo "Using upstream PPSSPP version tag: $TAG"
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v6.3.0
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
-          cache: 'gradle'
-        
-      #- name: Setup SDK # gradlew will install SDK automatically, thus this step not needed
-      #  uses: android-actions/setup-android@v3
-          
-      #- name: Setup NDK # gradle will install NDK (side by side) automatically, thus explictly seting up NDK here will cause not enough storage issue when building debug variant
-      #  uses: nttld/setup-ndk@v1
-      #  with:
-      #    ndk-version: r21e
+          cache: gradle
 
-      - name: Test androidGitVersion
+      - name: Verify Android version and Gradle wrapper
+        shell: bash
         run: |
-          echo "count=${{steps.valid-tags.outputs.count}}"
-          gradle --quiet androidGitVersion
-      
-      - name: Assemble APK
-        run: ./gradlew assemble${{ github.event.inputs.buildVariant }} --stacktrace
-      
-      #- name: Gradle Test
-      #  run: bash ./gradlew test${{ github.event.inputs.buildVariant }}UnitTest --stacktrace
-      
-      - name: Package build
+          set -euo pipefail
+          retry_gradle() {
+            local attempt=1
+            until "$@"; do
+              if [ "$attempt" -ge 3 ]; then
+                echo "::error::Gradle command failed after $attempt attempts."
+                return 1
+              fi
+              echo "Gradle dependency resolution failed (attempt $attempt/3); retrying in 20 seconds..."
+              sleep 20
+              attempt=$((attempt + 1))
+            done
+          }
+          retry_gradle ./gradlew --no-daemon --refresh-dependencies --quiet help
+          test -s android/versioncode.txt
+          CODE="$(tr -d '[:space:]' < android/versioncode.txt)"
+          [[ "$CODE" =~ ^[0-9]+$ ]] && [ "$CODE" -gt 0 ]
+          echo "Android versionCode validated: $CODE"
+          ./gradlew --version
+
+      - name: Build Android APK
+        shell: bash
         run: |
-          find . -name "*.apk"
-          mkdir ppsspp
-          if [ -e android/build/*/apk/*/*/*.apk ]; then
-            cp android/build/*/apk/*/*/*.apk ppsspp/
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew "assemble${BUILD_VARIANT}" --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Android APK build failed after $attempt attempts."
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3); retrying in 30 seconds..."
+            sleep 30
+          done
+
+      - name: Package and verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          find android/build/outputs/apk -type f -name '*.apk' -print
+          find android/build/outputs/apk -type f -name '*.apk' -exec cp {} output/ \;
+          APK_COUNT="$(find output -maxdepth 1 -type f -name '*.apk' | wc -l)"
+          if [ "$APK_COUNT" -lt 1 ]; then
+            echo "::error::Gradle completed but no APK was found under android/build/outputs/apk."
+            exit 1
           fi
+          (cd output && sha256sum *.apk)
+          ls -lh output/
 
-      - name: Upload artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: android-${{ github.event.inputs.buildVariant }} build
-          path: ppsspp/
+          name: PPSSPP-${{ env.BUILD_VARIANT }}-automatic-screen-aspect
+          path: output/*.apk
+          if-no-files-found: error
+          retention-days: 14
